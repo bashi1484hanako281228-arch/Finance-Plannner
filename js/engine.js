@@ -16,7 +16,7 @@ export function weekBounds(day) {
 function due(m, day) { return m + '-' + String(Math.min(day, Number(monthEnd(m).slice(8)))).padStart(2, '0'); }
 // A shift belongs to its start weekday. Allocate the net wage proportionally
 // over the two calendar dates and give the second date the rounding remainder.
-export function incomeBetween(x, from, to) {
+export function incomeBetween(x, from, to, overrides = []) {
     if (from > to || to < x.from || (x.to && from > shiftDay(x.to, 1)))
         return 0;
     if (x.type === 'monthly') {
@@ -28,16 +28,20 @@ export function incomeBetween(x, from, to) {
         }
         return sum;
     }
-    const length = duration(x.start, x.end), net = Math.round((length - x.pause) * x.amount / 60);
-    const first = Math.round(net * Math.min(1440 - minutes(x.start), length) / length);
+    const changes = new Map(overrides.filter(o => o.source === x.id).map(o => [o.date,o]));
     let total = 0;
     const a = stamp(from), b = stamp(to);
     const last = x.to ? Math.min(b, stamp(x.to)) : b;
     for (let t = Math.max(a - DAY, stamp(x.from)); t <= last; t += DAY) {
-        if (!x.days.includes(new Date(t).getUTCDay()))
+        const override = changes.get(iso(t));
+        if (override?.mode === 'cancel' || (!override && !x.days.includes(new Date(t).getUTCDay())))
             continue;
+        const shift = override || x;
+        const length = duration(shift.start,shift.end);
+        const net = Math.round((length-shift.pause)*x.amount/60);
+        const first = Math.round(net*Math.min(1440-minutes(shift.start),length)/length);
         if (t >= a)
-            total += first + x.travel;
+            total += first + shift.travel;
         if (t + DAY >= a && t + DAY <= b)
             total += net - first;
     }
@@ -61,7 +65,7 @@ export function expenseBetween(x, from, to) {
 export function flow(d, m, from = m + '-01') {
     const end = monthEnd(m), days = Number(end.slice(8));
     const fraction = Math.max(0, (stamp(end) - stamp(from)) / DAY + 1) / days;
-    const income = d.incomes.reduce((sum, x) => sum + (!d.settings.confirmed || x.confirmed ? incomeBetween(x, from, end) : 0), 0);
+    const income = d.incomes.reduce((sum, x) => sum + (!d.settings.confirmed || x.confirmed ? incomeBetween(x, from, end, d.shiftOverrides) : 0), 0);
     const costs = d.expenses.reduce((sum, x) => sum + expenseBetween(x, from, end), 0);
     const spending = Math.round(d.settings.spending * fraction), surplus = income - costs - spending;
     const savings = d.settings.cap ? Math.min(surplus, Math.round(d.settings.target * fraction)) : surplus;

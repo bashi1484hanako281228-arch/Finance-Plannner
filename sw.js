@@ -1,6 +1,6 @@
 const PREFIX = 'finance-planner:' + self.registration.scope + ':';
-const CACHE = PREFIX + '1.1.0-1-r2';
-const ASSETS = ['./', './index.html', './style.css', './js/app.js','./js/cloud.js','./js/firebase-config.js','./js/merge.js', './js/model.js', './js/engine.js', './js/storage.js', './js/views.js', './js/forms.js', './js/icons.js', './js/png.js', './js/drafts.js', './js/format.js', './manifest.webmanifest', './icons/apple-touch.png', './icons/icon-192.png', './icons/icon-512.png'];
+const CACHE = PREFIX + '1.2.0-1';
+const ASSETS = ['./', './index.html', './style.css', './js/app.js', './js/modal.js', './js/scenarios.js', './js/shifts.js','./js/cloud.js','./js/firebase-config.js','./js/merge.js', './js/model.js', './js/engine.js', './js/storage.js', './js/views.js', './js/forms.js', './js/icons.js', './js/png.js', './js/drafts.js', './js/format.js', './manifest.webmanifest', './icons/apple-touch.png', './icons/icon-192.png', './icons/icon-512.png'];
 self.addEventListener('install', event => event.waitUntil((async () => {
     const cache = await caches.open(CACHE);
     await cache.addAll(ASSETS.map(path => new Request(new URL(path, self.registration.scope), { cache: 'reload' })));

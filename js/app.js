@@ -1,27 +1,39 @@
-import {cloudPanel,startCloud,changed} from './cloud.js';
-import { openStore, save } from './storage.js';
-import { localDay, parseBackup, monthOK, validate, yen } from './model.js';
+import { cloudPanel, startCloud, changed } from './cloud.js';
+import { openStore, read, save, listScenarios, writeScenario } from './storage.js';
+import { localDay, parseBackup, monthOK, validate, yen, inShiftPeriod } from './model.js';
 import { simulate, shiftMonth, flow } from './engine.js';
 import { monthName } from './format.js';
-import { remember, forget, recover, refill } from './drafts.js';
+import { remember, forget, recover, refill, draftContext } from './drafts.js';
 import { tabs, overview, income, expenses, plans, settings, btn, esc, chart } from './views.js';
 import { titles, defaults, form, syncIncomeForm, values } from './forms.js';
 import { icon } from './icons.js';
 import { renderReport } from './png.js';
+import { modal } from './modal.js';
+import { calendar, shiftForm, previewShift, changeShift, rangeOff } from './shifts.js';
+import { scenarioMenu, scenarioRecord, comparison, exportScenario, importScenario } from './scenarios.js';
 const $ = s => document.querySelector(s), dialog = $('#editor'), body = $('#dialog-body'), main = $('#content');
 let data, revision, sim, month = localDay().slice(0, 7), editing = null, saving = false, registration, chartObserver;
+const overlay = modal(dialog);
+const selectionKey = 'finance-scenario:' + new URL('../', import.meta.url).pathname;
+let activePlan = null, switching = false, shiftContext = null, latestMain = null;
 let offlineState = '準備中';
 let pngUrls = [], pngFiles = [], timer, reportGeneration = 0, previewTimer;
 const themeMedia = matchMedia('(prefers-color-scheme: dark)');
 function theme() { const t = data.settings.theme; document.documentElement.dataset.theme = t === 'system' ? (themeMedia.matches ? 'dark' : 'light') : t; }
-themeMedia.addEventListener('change', () => { if (data)
-    theme(); });
+themeMedia.addEventListener('change', () => {
+    if (data)
+        theme();
+});
 function status(text, bad = false) { $('#storage-state').textContent = text; $('#storage-state').classList.toggle('bad', bad); }
 function toast(t) { $('#toast').textContent = t; $('#toast').classList.add('show'); clearTimeout(timer); timer = setTimeout(() => $('#toast').classList.remove('show'), 3500); }
-function showError(e) { const msg = e?.message || '操作を完了できませんでした。'; const slot = dialog.open && body.querySelector('.error'); if (slot)
-    slot.textContent = msg;
-else
-    alert(msg); }
+function showError(e) {
+    const msg = e?.message || '操作を完了できませんでした。';
+    const slot = dialog.open && body.querySelector('.error');
+    if (slot)
+        slot.textContent = msg;
+    else
+        alert(msg);
+}
 function currentTab() { const key = location.hash.slice(1); return Object.hasOwn(tabs, key) ? key : 'overview'; }
 function render() {
     if (!data)
@@ -33,7 +45,16 @@ function render() {
     $('#crumb').textContent = tabs[tab][0];
     chartObserver?.disconnect();
     main.innerHTML = ({ overview: () => overview(data, sim, month), income: () => income(data, month), expenses: () => expenses(data, month), plans: () => plans(data, sim), settings: () => settings(data) })[tab]();
-    if(tab==='settings')cloudPanel();
+    $('#plan-context').hidden = false;
+    $('#active-plan').textContent = activePlan ? activePlan.name + ' · ローカル専用 · クラウド同期対象外' : '本プラン';
+    document.body.dataset.scenario = activePlan?.id || '';
+    if (tab === 'settings' && !activePlan)
+        cloudPanel();
+    if (tab === 'settings' && activePlan) {
+        const title = [...main.querySelectorAll('h2')].find(h => h.textContent.includes('バックアップと復元'));
+        if (title)
+            title.textContent = '仮プランのバックアップと復元';
+    }
     if ($('#offline-state'))
         $('#offline-state').textContent = offlineState;
     if (tab === 'overview') {
@@ -43,24 +64,52 @@ function render() {
         chartObserver.observe(plot);
     }
 }
-function go(tab) { if (currentTab() !== tab)
-    location.hash = tab;
-else
-    render(); }
-window.addEventListener('hashchange', () => { if (dialog.open)
-    closeDialog(); render(); window.scrollTo(0, 0); main.focus({ preventScroll: true }); });
-function open(title, html) { $('#dialog-title').textContent = title; body.innerHTML = html; if (!dialog.open)
-    dialog.showModal(); dialog.scrollTop = 0; }
-function freeImages() { for (const url of pngUrls)
-    URL.revokeObjectURL(url); pngUrls = []; pngFiles = []; }
-dialog.addEventListener('close', () => { if (editing)
-    forget(); editing = null; clearTimeout(previewTimer); reportGeneration++; freeImages(); });
-function closeDialog() { if (editing)
-    forget(); dialog.close(); }
-dialog.addEventListener('cancel', e => { if (saving)
-    e.preventDefault();
-else if (editing)
-    forget(); });
+function go(tab) {
+    if (currentTab() !== tab)
+        location.hash = tab;
+    else
+        render();
+}
+window.addEventListener('hashchange', () => {
+    main.classList.remove('nav-enter');
+    requestAnimationFrame(() => main.classList.add('nav-enter'));
+    if (dialog.open)
+        closeDialog(true);
+    render();
+    if (dialog.open)
+        dialog.addEventListener('close', () => window.scrollTo(0, 0), { once: true });
+    window.scrollTo(0, 0);
+    main.focus({ preventScroll: true });
+});
+function open(title, html) {
+    $('#dialog-title').textContent = title;
+    body.innerHTML = html;
+    if (!dialog.open)
+        overlay.open();
+    dialog.scrollTop = 0;
+    $('#dialog-title').focus({ preventScroll: true });
+}
+function freeImages() {
+    for (const url of pngUrls)
+        URL.revokeObjectURL(url);
+    pngUrls = [];
+    pngFiles = [];
+}
+dialog.addEventListener('close', () => {
+    if (editing)
+        forget();
+    editing = null;
+    clearTimeout(previewTimer);
+    reportGeneration++;
+    freeImages();
+});
+function closeDialog(immediate = false) {
+    if (editing)
+        forget();
+    overlay.close(immediate);
+}
+dialog.addEventListener('cancel', e => { e.preventDefault(); if (!saving)
+    closeDialog(); });
 function openForm(kind, id) {
     const old = id ? data[kind].find(x => x.id === id) : defaults(kind, data, month);
     editing = { kind, id, old };
@@ -79,6 +128,8 @@ function proposed(form) {
     }
     else
         next.settings = { ...next.settings, ...value };
+    if (kind === 'incomes' && id)
+        next.shiftOverrides = next.shiftOverrides.filter(x => x.source !== id || inShiftPeriod(value, x.date));
     return next;
 }
 function estimate(form) {
@@ -119,8 +170,14 @@ async function commit(next) {
     saving = true;
     status('保存中');
     try {
-        revision = await save(next, revision);
-        changed(next,revision);
+        if (activePlan) {
+            activePlan = await writeScenario({ ...activePlan, data: next }, revision);
+            revision = activePlan.revision;
+        }
+        else {
+            revision = await save(next, revision);
+            changed(next, revision);
+        }
         data = next;
         sim = simulate(data);
         render();
@@ -146,13 +203,16 @@ async function remove() {
     if (!editing?.id || saving)
         return;
     const { kind, id } = editing;
+    const shiftCount = kind === 'incomes' ? data.shiftOverrides.filter(x => x.source === id).length : 0;
     const count = kind === 'incomes' ? data.actuals.filter(x => x.source === id).length : 0;
-    if (!confirm(titles[kind] + 'を削除しますか？' + (count ? ' 関連する給与実績 ' + count + '件も削除します。' : '')))
+    if (!confirm(titles[kind] + 'を削除しますか？' + (kind === 'incomes' ? ' 関連する給与実績 ' + count + '件、勤務例外 ' + shiftCount + '件も削除します。' : '')))
         return;
     const d = structuredClone(data);
     d[kind] = d[kind].filter(x => x.id !== id);
     if (count)
         d.actuals = d.actuals.filter(x => x.source !== id);
+    if (kind === 'incomes')
+        d.shiftOverrides = d.shiftOverrides.filter(x => x.source !== id);
     await commit(d);
     closeDialog();
     toast('削除しました');
@@ -187,7 +247,7 @@ async function preview(form) {
 }
 document.addEventListener('submit', async (e) => {
     e.preventDefault();
-    if (saving)
+    if (saving || switching || dialog.classList.contains('closing'))
         return;
     try {
         const form = e.target;
@@ -195,9 +255,23 @@ document.addEventListener('submit', async (e) => {
             await preview(form);
             return;
         }
+        if (form.id === 'shift-form' || form.id === 'shift-range') {
+            const source = data.incomes.find(x => x.id === shiftContext.id);
+            const fields = new FormData(form);
+            if (form.id === 'shift-range' && !confirm('指定期間内の通常勤務と登録済みの勤務例外を休みに変更しますか？'))
+                return;
+            await commit(form.id === 'shift-form' ? changeShift(data, source, shiftContext.date, form) :
+                rangeOff(data, source, fields.get('from'), fields.get('to')));
+            showCalendar();
+            return;
+        }
         if (form.id !== 'record-form' || !editing)
             return;
-        await commit(proposed(form));
+        const next = proposed(form);
+        const removed = data.shiftOverrides.length - next.shiftOverrides.length;
+        if (removed && !confirm('新しい適用期間・勤務方式では使えない勤務例外 ' + removed + '件を削除しますか？'))
+            return;
+        await commit(next);
         closeDialog();
         toast('保存しました');
     }
@@ -207,6 +281,27 @@ document.addEventListener('submit', async (e) => {
 });
 document.addEventListener('change', async (e) => {
     try {
+        if (e.target.id === 'scenario-select') {
+            await switchPlan(e.target.value);
+            return;
+        }
+        if (e.target.id === 'scenario-file') {
+            const file = e.target.files[0];
+            if (!file)
+                return;
+            switching = true;
+            try {
+                if (file.size > 8 * 1024 * 1024)
+                    throw Error('バックアップは8MB以内にしてください。');
+                const restored = importScenario(await file.text());
+                const plan = await writeScenario(scenarioRecord(restored.name, restored.data, null), 0);
+                await activatePlan(plan);
+            }
+            finally {
+                switching = false;
+            }
+            return;
+        }
         if (e.target.name === 'type' && editing?.kind === 'incomes')
             syncIncomeForm($('#record-form'));
         if (e.target.closest('#png-form')) {
@@ -225,7 +320,11 @@ document.addEventListener('change', async (e) => {
                 return;
             if (file.size > 8 * 1024 * 1024)
                 throw new Error('バックアップは8MB以内にしてください。');
-            const replacement = parseBackup(await file.text());
+            const original = activePlan?.id, originalRevision = revision;
+            const raw = await file.text();
+            if (original !== activePlan?.id || originalRevision !== revision)
+                throw Error('プランが変わりました。復元をやり直してください。');
+            const replacement = activePlan ? importScenario(raw).data : parseBackup(raw);
             if (confirm('現在の全データを復元ファイルの内容で上書きしますか？ 収入源 ' + replacement.incomes.length + '件、支出 ' + replacement.expenses.length + '件、商品 ' + replacement.plans.length + '件。')) {
                 await commit(replacement);
                 toast('バックアップを復元しました');
@@ -240,7 +339,7 @@ document.addEventListener('change', async (e) => {
 });
 document.addEventListener('click', async (e) => {
     const b = e.target.closest('button');
-    if (!b || !data || saving)
+    if (!b || !data || saving || switching || dialog.classList.contains('closing'))
         return;
     try {
         if (b.dataset.tab) {
@@ -248,6 +347,55 @@ document.addEventListener('click', async (e) => {
             return;
         }
         switch (b.dataset.action) {
+            case 'scenario-menu':
+                await showPlanMenu();
+                break;
+            case 'scenario-new':
+            case 'scenario-copy':
+            case 'scenario-rename':
+            case 'scenario-delete':
+                await managePlan(b.dataset.action);
+                break;
+            case 'scenario-main':
+                await switchPlan('');
+                break;
+            case 'scenario-import':
+                $('#scenario-file').click();
+                break;
+            case 'scenario-compare': {
+                const current = activePlan, mainData = await read();
+                if (activePlan === current && dialog.open && !dialog.classList.contains('closing'))
+                    open('本プランと比較', comparison(mainData.data, current, month));
+                break;
+            }
+            case 'shifts':
+                shiftContext = { id: b.dataset.id, month };
+                showCalendar();
+                break;
+            case 'shift-month': {
+                const next = shiftMonth(shiftContext.month, Number(b.dataset.step));
+                if (monthOK(next)) {
+                    shiftContext.month = next;
+                    showCalendar();
+                }
+                break;
+            }
+            case 'shift-day': {
+                shiftContext.date = b.dataset.day;
+                const source = data.incomes.find(x => x.id === shiftContext.id);
+                open(b.dataset.day + ' の勤務', shiftForm(data, source, b.dataset.day));
+                updateShiftPreview();
+                break;
+            }
+            case 'shift-reset': {
+                const source = data.incomes.find(x => x.id === shiftContext.id);
+                await commit(changeShift(data, source, shiftContext.date, null));
+                showCalendar();
+                break;
+            }
+            case 'shift-back':
+                showCalendar();
+                break;
             case 'navigate':
                 go(b.dataset.dest);
                 break;
@@ -278,7 +426,7 @@ document.addEventListener('click', async (e) => {
                 await move(b.dataset.id, Number(b.dataset.step));
                 break;
             case 'backup':
-                download(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }), 'finance-planner-' + localDay() + '.json');
+                download(new Blob([JSON.stringify(activePlan ? exportScenario(activePlan) : data, null, 2)], { type: 'application/json' }), (activePlan ? 'finance-planner-scenario-' : 'finance-planner-') + localDay() + '.json');
                 break;
             case 'restore':
                 $('#import-file').click();
@@ -303,8 +451,11 @@ document.addEventListener('click', async (e) => {
 $('#export-top').innerHTML = icon('image', 17) + '<span class="export-label">PNG出力</span>';
 $('#export-top').setAttribute('aria-label', 'PNG出力');
 async function pwa() {
-    const report = text => { offlineState = text; if ($('#offline-state'))
-        $('#offline-state').textContent = text; };
+    const report = text => {
+        offlineState = text;
+        if ($('#offline-state'))
+            $('#offline-state').textContent = text;
+    };
     if (!('serviceWorker' in navigator)) {
         report('この環境では利用できません');
         return;
@@ -321,18 +472,22 @@ async function pwa() {
         };
         watchInstall();
         registration.addEventListener('updatefound', watchInstall);
-        const notify = () => { if (registration.waiting && navigator.serviceWorker.controller)
-            $('#update').hidden = false; };
+        const notify = () => {
+            if (registration.waiting && navigator.serviceWorker.controller)
+                $('#update').hidden = false;
+        };
         registration.addEventListener('updatefound', () => registration.installing?.addEventListener('statechange', notify));
         notify();
         const wasControlled = Boolean(navigator.serviceWorker.controller);
-        navigator.serviceWorker.addEventListener('controllerchange', () => { if (wasControlled) {
-            if (dialog.open) {
-                dialog.addEventListener('close', () => location.reload(), { once: true });
+        navigator.serviceWorker.addEventListener('controllerchange', () => {
+            if (wasControlled) {
+                if (dialog.open) {
+                    dialog.addEventListener('close', () => location.reload(), { once: true });
+                }
+                else
+                    location.reload();
             }
-            else
-                location.reload();
-        } });
+        });
     }
     catch {
         report('利用できません。HTTPSまたはlocalhostで再読み込みしてください。');
@@ -340,12 +495,26 @@ async function pwa() {
 }
 try {
     const result = await openStore();
-    data = result.data;
-    revision = result.revision;
-    startCloud((next,rev)=>{
-        const refresh=()=>{if(rev>=revision){data=next;revision=rev;sim=simulate(data);render();}};
-        if(dialog.open&&editing)dialog.addEventListener('close',refresh,{once:true});else refresh();
-    }).catch(()=>{});
+    const selected = sessionStorage.getItem(selectionKey);
+    if (selected)
+        activePlan = (await listScenarios()).find(p => p.id === selected) || null;
+    draftContext(activePlan?.id);
+    data = activePlan?.data || result.data;
+    revision = activePlan?.revision ?? result.revision;
+    startCloud((next, rev) => {
+        if (!latestMain || rev > latestMain.revision)
+            latestMain = {data:next,revision:rev};
+        const refresh = () => { if (!activePlan && !switching && rev >= revision) {
+            data = next;
+            revision = rev;
+            sim = simulate(data);
+            render();
+        } };
+        if (!activePlan && dialog.open && editing)
+            dialog.addEventListener('close', refresh, { once: true });
+        else
+            refresh();
+    }).catch(() => { });
     sim = simulate(data);
     render();
     status('端末内に保存');
@@ -366,4 +535,91 @@ try {
 catch (e) {
     status('読み込みエラー', true);
     main.innerHTML = '<section class="card pad"><h1>保存データを開けません</h1><p>' + esc(e.message) + '</p><p>ブラウザのストレージを有効にして再読み込みしてください。</p></section>';
+}
+function showCalendar() {
+    const source = data.incomes.find(x => x.id === shiftContext.id);
+    open(source.name + ' の勤務予定', calendar(data, source.id, shiftContext.month));
+}
+function updateShiftPreview() {
+    const form = $('#shift-form');
+    if (form)
+        previewShift(data, data.incomes.find(x => x.id === shiftContext.id), shiftContext.date, form);
+}
+document.addEventListener('input', e => { if (e.target.closest('#shift-form'))
+    updateShiftPreview(); });
+document.addEventListener('change', e => { if (e.target.closest('#shift-form'))
+    updateShiftPreview(); });
+async function showPlanMenu() {
+    const source = activePlan;
+    open('プラン管理', '<p class="note">読み込み中…</p>');
+    const content = body.firstElementChild;
+    const records = await listScenarios();
+    if (activePlan === source && dialog.open && body.firstElementChild === content && !dialog.classList.contains('closing'))
+        open('プラン管理', scenarioMenu(records, activePlan));
+}
+async function activatePlan(next) {
+    if (dialog.open) {
+        const closed = new Promise(resolve => dialog.addEventListener('close', resolve, { once: true }));
+        closeDialog(true);
+        await closed;
+    }
+    let record = next || await read();
+    if (!next && latestMain?.revision > record.revision)
+        record=latestMain;
+    activePlan = next;
+    draftContext(next?.id);
+    if (next)
+        sessionStorage.setItem(selectionKey, next.id);
+    else
+        sessionStorage.removeItem(selectionKey);
+    data = record.data;
+    revision = record.revision;
+    sim = simulate(data);
+    render();
+    const draft = recover(revision);
+    if (draft && Object.hasOwn(titles, draft.kind) && (!draft.id || data[draft.kind]?.some(x => x.id === draft.id))) {
+        if (monthOK(draft.month))
+            month = draft.month;
+        openForm(draft.kind, draft.id);
+        const form = $('#record-form');
+        refill(form, draft);
+        if (draft.kind === 'incomes')
+            syncIncomeForm(form);
+        $('#draft-state').textContent = '前回の下書きを復元しました。';
+        estimate(form);
+    }
+}
+async function switchPlan(id) {
+    switching = true;
+    try {
+        const record = id ? (await listScenarios()).find(x => x.id === id) : null;
+        if (id && !record)
+            throw Error('仮プランは別のタブで削除されました。');
+        await activatePlan(record);
+    }
+    finally {
+        switching = false;
+    }
+}
+async function managePlan(action) {
+    switching = true;
+    try {
+        if (action === 'scenario-delete') {
+            if (!confirm('「' + activePlan.name + '」をこの端末から削除しますか？'))
+                return;
+            await writeScenario(activePlan, revision, true);
+            await activatePlan(null);
+            return;
+        }
+        const base = action === 'scenario-new' ? await read() : activePlan;
+        const name = prompt('仮プラン名', action === 'scenario-new' ? '新しい仮プラン' : base.name + (action === 'scenario-copy' ? ' のコピー' : ''));
+        if (name === null)
+            return;
+        const renaming = action === 'scenario-rename';
+        const next = renaming ? { ...base, name: name.trim() } : scenarioRecord(name, base.data, base.baseRevision ?? base.revision);
+        await activatePlan(await writeScenario(next, renaming ? base.revision : 0));
+    }
+    finally {
+        switching = false;
+    }
 }

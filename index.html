@@ -4,9 +4,10 @@
 <meta name="referrer" content="no-referrer"><meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://www.gstatic.com https://apis.google.com; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; frame-src https://*.firebaseapp.com https://accounts.google.com; connect-src 'self' https://*.googleapis.com https://*.firebaseapp.com https://www.gstatic.com; object-src 'none'; base-uri 'self'; form-action 'none'">
 <title>Finance Planner</title><link rel="manifest" href="./manifest.webmanifest"><link rel="apple-touch-icon" href="./icons/apple-touch.png"><link rel="icon" href="./icons/icon-192.png"><link rel="stylesheet" href="./style.css"></head>
 <body><a href="#content" class="skip">本文へ</a><aside id="sidebar"><div class="brand"><span class="brandmark"><i></i><i></i><i></i></span>Finance Planner</div><nav aria-label="メインナビゲーション" id="side-nav"></nav>
-<div class="side-foot"><span class="small-logo">FP</span><div>個人用ワークスペース<small>Finance Planner · v1.1</small></div></div></aside>
+<div class="side-foot"><span class="small-logo">FP</span><div>個人用ワークスペース<small>Finance Planner · v1.2</small></div></div></aside>
 <div class="workspace"><header class="topbar"><div class="crumb"><span class="desktop-crumb">ワークスペース <b>/</b> </span><strong id="crumb">概要</strong></div><div class="tools"><span id="storage-state" class="local-state">読み込み中</span><button class="btn sm" data-action="export-png" id="export-top"></button></div></header>
+<div id="plan-context" class="plan-context" hidden><strong id="active-plan"></strong><button type="button" class="btn sm" data-action="scenario-menu">プランを切り替え</button></div>
 <main id="content" tabindex="-1"><p>読み込み中…</p></main></div><nav id="mobile-nav" aria-label="下部ナビゲーション"></nav>
-<dialog id="editor"><div class="sheet-head"><h2 id="dialog-title"></h2><button class="iconbtn" data-action="close" aria-label="閉じる">×</button></div><div id="dialog-body"></div></dialog>
+<dialog id="editor"><div class="sheet-head"><h2 id="dialog-title" tabindex="-1" autofocus></h2><button class="iconbtn" data-action="close" aria-label="閉じる">×</button></div><div id="dialog-body"></div></dialog>
 <div id="toast" role="status" aria-live="polite"></div><div id="update" hidden>新しいバージョンがあります <button class="btn sm" data-action="update">更新する</button></div>
 <noscript>Finance Planner を使うにはJavaScriptを有効にしてください。</noscript><script type="module" src="./js/app.js"></script></body></html>

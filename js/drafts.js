@@ -1,5 +1,15 @@
 // A tab-local form draft survives reloads. IndexedDB owns committed balances.
-const key = 'finance-planner-draft:' + new URL('../', import.meta.url).pathname;
+const prefix = 'finance-planner-draft:' + new URL('../', import.meta.url).pathname;
+let key = prefix;
+export function draftContext(id) { key = id ? prefix + ":" + id : prefix; }
+export function clearDrafts() {
+    try {
+        for (const k of Object.keys(sessionStorage))
+            if (k === prefix || k.startsWith(prefix + ":"))
+                sessionStorage.removeItem(k);
+    }
+    catch { }
+}
 export function remember(form, editing, revision, month) {
     const fields = Array.from(form.elements)
         .filter(input => input.name)

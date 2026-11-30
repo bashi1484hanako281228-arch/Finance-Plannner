@@ -1,13 +1,15 @@
-export const VERSION = 1;
+export const VERSION = 2;
 export const localDay = (d = new Date()) => [d.getFullYear(), String(d.getMonth() + 1).padStart(2, '0'), String(d.getDate()).padStart(2, '0')].join('-');
 export const yen = n => new Intl.NumberFormat('ja-JP').format(n) + '円';
 export function fresh(day = localDay()) {
-    return { schemaVersion: VERSION, settings: { balance: 0, asOf: day, reserve: 0, spending: 0, target: 0, cap: false, extra: false, confirmed: false, price: 'budget', theme: 'system', horizon: 120 }, incomes: [], actuals: [], expenses: [], plans: [] };
+    return { schemaVersion: VERSION, settings: { balance: 0, asOf: day, reserve: 0, spending: 0, target: 0, cap: false, extra: false, confirmed: false, price: 'budget', theme: 'system', horizon: 120 }, incomes: [], actuals: [], expenses: [], plans: [], shiftOverrides: [] };
 }
 export const statuses = ['検討中', '購入予定', '購入確定', '購入済み', '保留'];
 export const priorities = ['高', '中', '低'];
-const check = (ok, label) => { if (!ok)
-    throw new Error(label + 'を確認してください。'); };
+const check = (ok, label) => {
+    if (!ok)
+        throw new Error(label + 'を確認してください。');
+};
 function obj(v) { return v !== null && typeof v === 'object' && !Array.isArray(v); }
 const str = (v, max = 160) => typeof v === 'string' && v.length <= max;
 const name = v => str(v) && v.trim().length > 0;
@@ -24,18 +26,25 @@ export function dayOK(v) {
 const timeOK = v => typeof v === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(v);
 export const minutes = t => Number(t.slice(0, 2)) * 60 + Number(t.slice(3));
 export const duration = (a, b) => (minutes(b) - minutes(a) + 1440) % 1440;
+export function migrate(d) {
+    if (d?.schemaVersion === 1 && !Object.hasOwn(d, 'shiftOverrides'))
+        return validate({ ...d, schemaVersion: VERSION, shiftOverrides: [] });
+    return validate(d);
+}
+export const inShiftPeriod = (source, date) => source?.type === 'hourly' && date >= source.from && (!source.to || date <= source.to);
 export function validate(d) {
     check(obj(d) && d.schemaVersion === VERSION, '対応するデータ形式・バージョン');
     const s = d.settings;
     check(obj(s) && Number.isSafeInteger(s.balance) && Math.abs(s.balance) <= 999999999 && [s.reserve, s.spending, s.target].every(money) && dayOK(s.asOf), '残高・予算・基準日');
     check(['system', 'light', 'dark'].includes(s.theme) && ['low', 'budget', 'high'].includes(s.price) && [s.cap, s.extra, s.confirmed].every(bool) && int(s.horizon, 12, 240), 'シミュレーション設定');
     const ids = new Set();
-    for (const k of ['incomes', 'actuals', 'expenses', 'plans']) {
-        check(Array.isArray(d[k]) && d[k].length <= 500, k + ' の件数（上限500）');
+    for (const k of ['incomes', 'actuals', 'expenses', 'plans', 'shiftOverrides']) {
+        const limit = k === 'shiftOverrides' ? 5000 : 500;
+        check(Array.isArray(d[k]) && d[k].length <= limit, k + ' の件数（上限' + limit + '）');
         for (const x of d[k]) {
             check(obj(x) && str(x.id, 80) && /^[a-zA-Z0-9_-]+$/.test(x.id) && !ids.has(x.id), '識別子');
             ids.add(x.id);
-            if (k !== 'actuals')
+            if (k !== 'actuals' && k !== 'shiftOverrides')
                 check(name(x.name), '名称');
         }
     }
@@ -45,6 +54,19 @@ export function validate(d) {
         check(timeOK(x.start) && timeOK(x.end) && int(x.pause, 0, 1439), '勤務時刻・休憩');
         if (x.type === 'hourly')
             check(x.days.length && duration(x.start, x.end) > x.pause, '勤務曜日・実働時間');
+    }
+    const shiftKeys = new Set();
+    for (const shift of d.shiftOverrides) {
+        const key = shift.source + ':' + shift.date;
+        const source = d.incomes.find(x => x.id === shift.source);
+        check(dayOK(shift.date) && inShiftPeriod(source, shift.date) && !shiftKeys.has(key) &&
+            ['cancel', 'replace', 'add'].includes(shift.mode), '勤務例外の日付・収入源・重複');
+        shiftKeys.add(key);
+        if (shift.mode === 'cancel')
+            check(['start', 'end', 'pause', 'travel'].every(k => !Object.hasOwn(shift, k)), '休みの勤務条件');
+        else
+            check(timeOK(shift.start) && timeOK(shift.end) && int(shift.pause, 0, 1439) &&
+                duration(shift.start, shift.end) > shift.pause && money(shift.travel), '勤務例外の時刻・休憩・交通費');
     }
     for (const x of d.actuals)
         check(d.incomes.some(i => i.id === x.source) && dayOK(x.date) && money(x.amount), '給与実績');
@@ -76,5 +98,5 @@ export function parseBackup(raw) {
     catch {
         throw new Error('JSONの形式が正しくありません。');
     }
-    return validate(data);
+    return migrate(data);
 }

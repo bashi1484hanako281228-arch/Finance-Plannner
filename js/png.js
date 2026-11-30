@@ -8,7 +8,7 @@ export function reportRows(d, sim, m, o) {
     const line = (t, v = '') => rows.push({ kind: 'row', t, v });
     if (o.income) {
         title('収入の内訳');
-        d.incomes.filter(x => !s.confirmed || x.confirmed).forEach((x, i) => line(o.private ? '収入源 ' + (i + 1) : x.name, yen(incomeBetween(x, m + '-01', monthEnd(m)))));
+        d.incomes.filter(x => !s.confirmed || x.confirmed).forEach((x, i) => line(o.private ? '収入源 ' + (i + 1) : x.name, yen(incomeBetween(x, m + '-01', monthEnd(m), d.shiftOverrides))));
         line('月間予定収入', yen(f.income));
     }
     if (o.expenses) {

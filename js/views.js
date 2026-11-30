@@ -28,7 +28,7 @@ function contour() {
     const lines = Array.from({ length: 35 }, (_, i) => { const x = i * 5; return '<path d="M' + (50 + x) + ' -18 C' + (156 + x) + ' 36 ' + (-58 + x) + ' 88 ' + (80 + x) + ' 147 S' + (124 + x) + ' 206 ' + (82 + x) + ' 245"/>'; }).join('');
     return '<svg class="contour" preserveAspectRatio="xMaxYMid slice" viewBox="0 0 260 200" aria-hidden="true"><g fill="none" stroke="#99c79b" stroke-width=".8">' + lines + '</g></svg>';
 }
-export function chart(months, width = 620) {
+export function chart(months, width = 620, gradient = "fill") {
     const h = 170, l = 54, r = 18, t = 13, b = 28, w = Math.max(265, width), vals = months.map(x => x.after);
     const lo = Math.min(0, ...vals), hi = Math.max(0, ...vals), raw = (hi - lo || 30000) / 3, unit = 10 ** Math.floor(Math.log10(raw));
     const step = ([1, 2, 5, 10].find(v => v * unit >= raw) || 10) * unit, low = Math.floor(lo / step) * step, high = Math.max(low + step * 3, Math.ceil(hi / step) * step);
@@ -40,7 +40,7 @@ export function chart(months, width = 620) {
     }
     for (const i of (w < 400 ? [0, 3, 6, 9, 11] : [0, 2, 4, 6, 8, 11]))
         axis += '<text x="' + x(i) + '" y="' + (h - 3) + '" text-anchor="middle">' + Number(months[i].month.slice(5)) + '月</text>';
-    return '<svg role="img" aria-label="12か月の購入後月末残高。数値は月別明細で確認できます" class="chart" viewBox="0 0 ' + w + ' ' + h + '"><defs><linearGradient id="fill" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#82b897" stop-opacity=".32"/><stop offset="1" stop-color="#82b897" stop-opacity=".03"/></linearGradient></defs>' + axis + '<polygon points="' + x(0) + ',' + y(low) + ' ' + points + ' ' + x(11) + ',' + y(low) + '" fill="url(#fill)"/><polyline points="' + points + '" fill="none" stroke="#57916d" stroke-width="2.5"/>' + vals.map((v, i) => '<circle cx="' + x(i) + '" cy="' + y(v) + '" r="3.1" fill="var(--surface)" stroke="#57916d" stroke-width="1.8"/>').join('') + '</svg>';
+    return '<svg role="img" aria-label="12か月の購入後月末残高。数値は月別明細で確認できます" class="chart" viewBox="0 0 ' + w + ' ' + h + '"><defs><linearGradient id="' + gradient + '" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#82b897" stop-opacity=".32"/><stop offset="1" stop-color="#82b897" stop-opacity=".03"/></linearGradient></defs>' + axis + '<polygon points="' + x(0) + ',' + y(low) + ' ' + points + ' ' + x(11) + ',' + y(low) + '" fill="url(#' + gradient + ')"/><polyline points="' + points + '" fill="none" stroke="#57916d" stroke-width="2.5"/>' + vals.map((v, i) => '<circle cx="' + x(i) + '" cy="' + y(v) + '" r="3.1" fill="var(--surface)" stroke="#57916d" stroke-width="1.8"/>').join('') + '</svg>';
 }
 export function overview(d, sim, m) {
     const s = d.settings, f = flow(d, m), next = sim.queue[0], est = next && sim.purchases.get(next.id), months = sim.months.slice(0, 12);
@@ -53,11 +53,11 @@ export function overview(d, sim, m) {
 export function income(d, m) {
     const pivot = localDay().startsWith(m) ? localDay() : m + '-01', week = weekBounds(pivot), year = m.slice(0, 4);
     const sources = d.incomes.filter(x => !d.settings.confirmed || x.confirmed);
-    const calc = (a, b) => sources.reduce((n, x) => n + incomeBetween(x, a, b), 0);
+    const calc = (a, b) => sources.reduce((n, x) => n + incomeBetween(x, a, b, d.shiftOverrides), 0);
     const actuals = d.actuals.filter(a => a.date.startsWith(m)).sort((a, b) => b.date.localeCompare(a.date));
     const weekdays = '日月火水木金土';
     return header('income', m) + '<div class="metrics">' + metric('週間予定収入', calc(...week), 'calendar', '') + metric('月間予定収入', calc(m + '-01', monthEnd(m)), 'income', '') + metric('年間予定収入', calc(year + '-01-01', year + '-12-31'), 'coin', 'purple') + '</div>' + sub('週間は ' + week[0] + ' 〜 ' + week[1] + '。' + (d.settings.confirmed ? '確定収入のみを集計中。' : '')) + '<div class="stack">' +
-        section('収入源', newBtn('incomes', '収入源を追加'), d.incomes.length ? d.incomes.map(x => '<div class="entry">' + tile('income') + '<div class="info"><h3>' + esc(x.name) + '</h3><div class="meta">' + (x.type === 'monthly' ? '月額 ' + yen(x.amount) + ' · ' + x.payday + '日払い' : x.days.map(i => weekdays[i]).join('・') + ' ' + esc(x.start) + '–' + esc(x.end) + ' · 時給 ' + yen(x.amount)) + '</div><div class="tags">' + tag(x.confirmed ? '確定' : '予定') + tag(x.kind === 'fixed' ? '固定収入' : '変動収入') + '</div></div><div class="right"><span class="value">' + yen(incomeBetween(x, m + '-01', monthEnd(m))) + '</span></div>' + edit('incomes', x.id) + '</div>').join('') : empty('income', '収入源を登録してください', sub('時給の勤務と毎月の定額収入を登録できます。'))) +
+        section('収入源', newBtn('incomes', '収入源を追加'), d.incomes.length ? d.incomes.map(x => '<div class="entry">' + tile('income') + '<div class="info"><h3>' + esc(x.name) + '</h3><div class="meta">' + (x.type === 'monthly' ? '月額 ' + yen(x.amount) + ' · ' + x.payday + '日払い' : x.days.map(i => weekdays[i]).join('・') + ' ' + esc(x.start) + '–' + esc(x.end) + ' · 時給 ' + yen(x.amount)) + '</div><div class="tags">' + tag(x.confirmed ? '確定' : '予定') + tag(x.kind === 'fixed' ? '固定収入' : '変動収入') + '</div></div><div class="right"><span class="value">' + yen(incomeBetween(x, m + '-01', monthEnd(m), d.shiftOverrides)) + '</span></div>' + (x.type==='hourly'?btn('shifts','勤務予定','calendar','btn sm','data-id="'+x.id+'"'):'') + edit('incomes', x.id) + '</div>').join('') : empty('income', '収入源を登録してください', sub('時給の勤務と毎月の定額収入を登録できます。'))) +
         section('給与実績', d.incomes.length ? newBtn('actuals', '実績を登録') : '', row('受取額の合計', yen(actuals.reduce((n, x) => n + x.amount, 0))) + sub('受取日で集計します。予測には予定収入を使います。') + (actuals.map(x => '<div class="entry"><div class="info"><h3>' + esc(d.incomes.find(i => i.id === x.source)?.name) + '</h3><small>' + x.date + '</small></div><b>' + yen(x.amount) + '</b>' + edit('actuals', x.id) + '</div>').join('') || '<p class="meta">この月の給与実績はありません。</p>')) + '</div>';
 }
 export function expenses(d, m) {
@@ -84,5 +84,5 @@ export function settings(d) {
         section('表示設定', '', row('テーマ', '<select aria-label="テーマ" id="theme" class="scenario-select">' + [['system', 'システム連動'], ['light', 'ライト'], ['dark', 'ダーク']].map(([v, l]) => '<option value="' + v + '" ' + (s.theme === v ? 'selected' : '') + '>' + l + '</option>').join('') + '</select>')) +
         section('バックアップと復元', '', sub('この端末のブラウザに自動保存します。機種変更やブラウザデータの消去に備えてJSONを保管してください。') + '<div class="actions">' + btn('backup', 'JSONを保存', 'download') + btn('restore', 'JSONから復元', 'list') + '<input id="import-file" type="file" accept=".json,application/json" hidden></div>') +
         section('画像出力', btn('export-png', 'PNGを作成', 'image', 'btn sm'), sub('出力項目と配色を選び、プレビューから保存・共有できます。')) +
-        section('アプリ情報', '', row('Finance Planner', 'バージョン 1.1.0') + row('保存先', 'この端末の IndexedDB') + row('オフライン利用', '<span id="offline-state">準備中</span>')) + '</div>';
+        section('アプリ情報', '', row('Finance Planner', 'バージョン 1.2.0') + row('保存先', 'この端末の IndexedDB') + row('オフライン利用', '<span id="offline-state">準備中</span>')) + '</div>';
 }
